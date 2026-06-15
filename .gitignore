@@ -1,0 +1,37 @@
+# Environment Variables
+
+.env
+.env.*
+
+# Node
+
+node_modules/
+npm-debug.log*
+
+# React/Vite
+
+dist/
+.vite/
+
+# Java
+
+target/
+*.class
+
+# IDE
+
+.idea/
+.vscode/
+
+# OS Files
+
+.DS_Store
+
+# Logs
+
+logs/
+*.log
+
+# Temporary Files
+
+*.tmp

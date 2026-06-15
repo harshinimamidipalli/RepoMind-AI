@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  # Relational Database for User Profiles, Audit History, Chats, and Questions
+  postgres:
+    image: postgres:15-alpine
+    container_name: gitinsight-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=gitinsight
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gitinsight"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Vector Database for semantic code chunk storage
+  chromadb:
+    image: chromadb/chroma:0.4.15
+    container_name: gitinsight-chromadb
+    ports:
+      - "8000:8000"
+    environment:
+      - IS_PERSISTENT=TRUE
+      - ALLOW_RESET=TRUE
+    volumes:
+      - chromadb_data:/chroma/chroma
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/heartbeat || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  postgres_data:
+    driver: local
+  chromadb_data:
+    driver: local
