@@ -48,6 +48,19 @@ public class RepositoryInfo {
     @JsonIgnore
     private String indexingError;
 
+    @Column(name = "embedding_model", length = 100)
+    private String embeddingModel;
+
+    @Column(name = "embedding_dimensions")
+    private Integer embeddingDimensions;
+
+    @Column(name = "active_index_collection", length = 100)
+    private String activeIndexCollection;
+
+    @Column(name = "analysis_generation")
+    @Builder.Default
+    private Long analysisGeneration = 0L;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

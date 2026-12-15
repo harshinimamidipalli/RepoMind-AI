@@ -7,8 +7,6 @@ import com.gitinsight.repository.AnalysisReportRepository;
 import com.gitinsight.repository.InterviewQuestionRepository;
 import com.gitinsight.repository.RepositoryInfoRepository;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -20,6 +18,7 @@ public class AnalysisService {
     private final VectorStoreService vectorStoreService;
     private final CodeChunker codeChunker;
     private final RepositoryInfoRepository repositoryInfoRepository;
+    private final RepositoryIndexCoordinator repositoryIndexCoordinator;
     private final AnalysisReportRepository analysisReportRepository;
     private final InterviewQuestionRepository interviewQuestionRepository;
     private final ObjectMapper objectMapper;
@@ -30,6 +29,7 @@ public class AnalysisService {
             VectorStoreService vectorStoreService,
             CodeChunker codeChunker,
             RepositoryInfoRepository repositoryInfoRepository,
+            RepositoryIndexCoordinator repositoryIndexCoordinator,
             AnalysisReportRepository analysisReportRepository,
             InterviewQuestionRepository interviewQuestionRepository) {
         this.githubService = githubService;
@@ -37,38 +37,60 @@ public class AnalysisService {
         this.vectorStoreService = vectorStoreService;
         this.codeChunker = codeChunker;
         this.repositoryInfoRepository = repositoryInfoRepository;
+        this.repositoryIndexCoordinator = repositoryIndexCoordinator;
         this.analysisReportRepository = analysisReportRepository;
         this.interviewQuestionRepository = interviewQuestionRepository;
         this.objectMapper = new ObjectMapper();
     }
 
-    @Transactional
     public AnalysisReport analyzeRepository(String repoUrl, User user) {
         // 1. Parse URL & Get Metadata
         String[] parsed = githubService.parseRepoUrl(repoUrl);
         String owner = parsed[0];
         String repo = parsed[1];
 
-        GitHubService.RepoDetails meta = githubService.fetchRepoMetadata(owner, repo);
+        RepositoryIndexCoordinator.AnalysisStart analysisStart =
+                repositoryIndexCoordinator.beginAnalysis(repoUrl, repo, owner);
+        Long repositoryId = analysisStart.repositoryId();
+        long generation = analysisStart.generation();
 
-        // 2. Save/Update RepositoryInfo cache
-        RepositoryInfo repoInfo = repositoryInfoRepository.findByUrl(repoUrl)
-                .orElseGet(() -> RepositoryInfo.builder().url(repoUrl).build());
+        GitHubService.RepoDetails meta;
+        try {
+            meta = githubService.fetchRepoMetadata(owner, repo);
+        } catch (Exception e) {
+            repositoryIndexCoordinator.markFailedIfCurrent(
+                    repositoryId, generation, "GitHub repository metadata retrieval failed");
+            throw new IllegalStateException("GitHub repository metadata retrieval failed", e);
+        }
 
-        repoInfo.setName(meta.name);
-        repoInfo.setOwner(meta.owner);
-        repoInfo.setDescription(meta.description);
-        repoInfo.setStars(meta.stars);
-        repoInfo.setForks(meta.forks);
-        repoInfo.setPrimaryLanguage(meta.primaryLanguage);
-        repoInfo.setTopics(meta.topics);
-        repoInfo.setLastUpdated(meta.lastUpdated);
-        repoInfo.setIndexingStatus("PENDING");
-        repoInfo.setIndexingError(null);
-        repoInfo = repositoryInfoRepository.save(repoInfo);
+        repositoryIndexCoordinator.updateMetadataIfCurrent(
+                repositoryId,
+                generation,
+                meta.name,
+                meta.owner,
+                meta.description,
+                meta.stars,
+                meta.forks,
+                meta.primaryLanguage,
+                meta.topics,
+                meta.lastUpdated);
+        RepositoryInfo repoInfo = repositoryInfoRepository.findById(repositoryId)
+                .orElseThrow(() -> new IllegalArgumentException("Repository not found"));
 
         // 3. Fetch File Tree and Filter Files
-        List<GitHubService.FileItem> tree = githubService.fetchFileTree(owner, repo, meta.defaultBranch);
+        List<GitHubService.FileItem> tree;
+        try {
+            tree = githubService.fetchFileTree(owner, repo, meta.defaultBranch);
+        } catch (Exception e) {
+            repositoryIndexCoordinator.markFailedIfCurrent(
+                    repoInfo.getId(), generation, "GitHub file-tree retrieval failed");
+            throw new IllegalStateException("GitHub file-tree retrieval failed", e);
+        }
+        if (githubService.wasFileTreeTruncated()) {
+            repositoryIndexCoordinator.markFailedIfCurrent(
+                    repoInfo.getId(), generation, "GitHub returned a truncated file tree");
+            throw new IllegalStateException("Repository file tree was truncated and could not be indexed completely");
+        }
         
         // 4. Download files for analysis & chunking
         // To avoid excessive API calls and tokens, we select the top files for direct context.
@@ -86,41 +108,41 @@ public class AnalysisService {
         });
 
         int contextFileCount = 0;
-        for (GitHubService.FileItem item : sortedTree) {
-            String content = githubService.fetchFileContent(owner, repo, meta.defaultBranch, item.path);
-            if (content != null && !content.trim().isEmpty()) {
-                // Generate chunks for RAG
-                List<CodeChunker.CodeChunk> chunks = codeChunker.chunkFile(item.path, content);
-                allChunks.addAll(chunks);
+        try {
+            for (GitHubService.FileItem item : sortedTree) {
+                String content = githubService.fetchFileContent(owner, repo, meta.defaultBranch, item.path);
+                if (content != null && !content.trim().isEmpty() && !containsCredentialMaterial(content)) {
+                    // Generate chunks for RAG
+                    List<CodeChunker.CodeChunk> chunks = codeChunker.chunkFile(item.path, content);
+                    allChunks.addAll(chunks);
 
-                // Add to LLM direct review context (limit to ~10 files to stay within reasoning budgets)
-                if (contextFileCount < 12 && isHighPriorityContextFile(item.path)) {
-                    Map<String, String> fileContext = new HashMap<>();
-                    fileContext.put("path", item.path);
-                    // Truncate file content if too long for prompt context
-                    fileContext.put("content", content.length() > 5000 ? content.substring(0, 5000) + "\n...[TRUNCATED]" : content);
-                    contextFiles.add(fileContext);
-                    contextFileCount++;
+                    // Add to LLM direct review context (limit to ~10 files to stay within reasoning budgets)
+                    if (contextFileCount < 12 && isHighPriorityContextFile(item.path)) {
+                        Map<String, String> fileContext = new HashMap<>();
+                        fileContext.put("path", item.path);
+                        // Truncate file content if too long for prompt context
+                        fileContext.put("content", content.length() > 5000 ? content.substring(0, 5000) + "\n...[TRUNCATED]" : content);
+                        contextFiles.add(fileContext);
+                        contextFileCount++;
+                    }
                 }
             }
+        } catch (RuntimeException e) {
+            repositoryIndexCoordinator.markFailedIfCurrent(
+                    repoInfo.getId(), generation, "GitHub source retrieval failed");
+            throw new IllegalStateException("GitHub source retrieval failed", e);
         }
 
         // 5. Index chunks into the persistent vector store before the report is usable
-        final RepositoryInfo finalRepoInfo = repoInfo;
         final List<CodeChunker.CodeChunk> finalChunks = allChunks;
-        finalRepoInfo.setIndexingStatus("INDEXING");
-        repositoryInfoRepository.save(finalRepoInfo);
         try {
-            vectorStoreService.deleteRepositoryIndex(finalRepoInfo.getId());
-            vectorStoreService.storeChunks(finalRepoInfo.getId(), finalChunks);
-            finalRepoInfo.setIndexingStatus("READY");
-            finalRepoInfo.setIndexingError(null);
-            repositoryInfoRepository.save(finalRepoInfo);
+            VectorStoreService.PreparedIndex preparedIndex =
+                    vectorStoreService.prepareRepositoryIndex(repoInfo.getId(), generation, finalChunks);
+            vectorStoreService.activatePreparedIndex(repoInfo.getId(), generation, preparedIndex);
         } catch (Exception e) {
-            finalRepoInfo.setIndexingStatus("FAILED");
-            finalRepoInfo.setIndexingError(e.getMessage());
-            repositoryInfoRepository.save(finalRepoInfo);
-            throw new IllegalStateException("Repository indexing failed: " + e.getMessage(), e);
+            repositoryIndexCoordinator.markFailedIfCurrent(
+                    repoInfo.getId(), generation, "Embedding or vector indexing failed");
+            throw new IllegalStateException("Repository indexing failed", e);
         }
 
         // 6. Build the prompt context
@@ -180,6 +202,17 @@ public class AnalysisService {
                lower.contains("application") || lower.contains("main");
     }
 
+    private boolean containsCredentialMaterial(String content) {
+        if (content == null) {
+            return false;
+        }
+        String lower = content.toLowerCase(Locale.ROOT);
+        return lower.contains("AIza".toLowerCase(Locale.ROOT))
+                || lower.matches("(?s).*gh[pousr]_[a-z0-9]{20,}.*")
+                || lower.matches("(?s).*-----begin [a-z ]*private key-----.*")
+                || lower.matches("(?s).*([a-z0-9_.-]*(api[_.-]?key|token|password|secret)[a-z0-9_.-]*\\s*[:=]\\s*[\"']?[a-z0-9_./+=-]{8,}).*");
+    }
+
     private String generateProjectSummary(String context) {
         String prompt = "You are an expert software architect. Based on the following repository details and files, " +
                 "provide a detailed, premium project summary. It must include:\n" +
@@ -191,7 +224,7 @@ public class AnalysisService {
                 "Format the response using clear, beautiful Markdown with headers and bullet points.\n\n" +
                 "Context:\n" + context;
 
-        return geminiService.generateContent(prompt, "gemini-2.5-flash", false);
+        return geminiService.generateContent(prompt, null, false);
     }
 
     private String generateCodeReview(String context) {
@@ -205,7 +238,7 @@ public class AnalysisService {
                 "Format the response using clean, beautiful Markdown with headers and code blocks where necessary.\n\n" +
                 "Context:\n" + context;
 
-        return geminiService.generateContent(prompt, "gemini-2.5-flash", false);
+        return geminiService.generateContent(prompt, null, false);
     }
 
     private String generateArchitectureIntelligence(String context) {
@@ -224,7 +257,7 @@ public class AnalysisService {
                 "Provide ONLY this valid JSON string. Do not include markdown code blocks (such as ```json) or any preamble.\n\n" +
                 "Context:\n" + context;
 
-        return geminiService.generateContent(prompt, "gemini-2.5-flash", true);
+        return geminiService.generateContent(prompt, null, true);
     }
 
     private String generateRecommendations(String context) {
@@ -239,7 +272,7 @@ public class AnalysisService {
                 "Format using clean, beautiful Markdown with bullet points.\n\n" +
                 "Context:\n" + context;
 
-        return geminiService.generateContent(prompt, "gemini-2.5-flash", false);
+        return geminiService.generateContent(prompt, null, false);
     }
 
     private void generateAndSaveQuestions(RepositoryInfo repository, String context) {
@@ -258,7 +291,7 @@ public class AnalysisService {
                 "Context:\n" + context;
 
         try {
-            String jsonResponse = geminiService.generateContent(prompt, "gemini-2.5-flash", true);
+            String jsonResponse = geminiService.generateContent(prompt, null, true);
             
             // Clean JSON string if LLM output still wrapped it in ```json
             if (jsonResponse.startsWith("```")) {
@@ -281,7 +314,7 @@ public class AnalysisService {
                 interviewQuestionRepository.save(question);
             }
         } catch (Exception e) {
-            throw new IllegalStateException("Interview question generation failed: " + e.getMessage(), e);
+            throw new IllegalStateException("Interview question generation failed", e);
         }
     }
 }

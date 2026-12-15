@@ -21,18 +21,19 @@ public class GitHubService {
 
     private final RestTemplate restTemplate;
     private String githubToken;
+    private boolean fileTreeTruncated;
 
     public GitHubService(@Value("${app.github.token:}") String githubToken) {
         this.restTemplate = new RestTemplate();
         this.githubToken = githubToken;
     }
 
-    public void setGithubToken(String githubToken) {
-        this.githubToken = StringUtils.hasText(githubToken) ? githubToken.trim() : null;
-    }
-
     public boolean isTokenConfigured() {
         return StringUtils.hasText(githubToken);
+    }
+
+    public boolean wasFileTreeTruncated() {
+        return fileTreeTruncated;
     }
 
     public static class RepoDetails {
@@ -125,11 +126,12 @@ public class GitHubService {
 
             return details;
         } catch (Exception e) {
-            throw new RuntimeException("Error accessing GitHub repository: " + e.getMessage(), e);
+            throw new RuntimeException("Error accessing GitHub repository", e);
         }
     }
 
     public List<FileItem> fetchFileTree(String owner, String repo, String branch) {
+        fileTreeTruncated = false;
         String url = String.format("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=true", owner, repo, branch);
         HttpEntity<String> entity = new HttpEntity<>(createHeaders());
 
@@ -138,6 +140,10 @@ public class GitHubService {
             Map<String, Object> body = response.getBody();
             if (body == null || !body.containsKey("tree")) {
                 return Collections.emptyList();
+            }
+            Object truncated = body.get("truncated");
+            if (Boolean.TRUE.equals(truncated)) {
+                fileTreeTruncated = true;
             }
 
             List<Map<String, Object>> treeList = (List<Map<String, Object>>) body.get("tree");
@@ -166,7 +172,7 @@ public class GitHubService {
 
             return files;
         } catch (Exception e) {
-            throw new RuntimeException("Error fetching repository file tree: " + e.getMessage(), e);
+            throw new RuntimeException("Error fetching repository file tree", e);
         }
     }
 
@@ -200,12 +206,23 @@ public class GitHubService {
         // Exclude standard noise directories
         if (lowercasePath.contains("node_modules/") ||
             lowercasePath.contains("target/") ||
+            lowercasePath.contains("/.env") ||
+            lowercasePath.equals(".env") ||
+            lowercasePath.contains("/.npmrc") ||
+            lowercasePath.equals(".npmrc") ||
             lowercasePath.contains("build/") ||
             lowercasePath.contains("dist/") ||
             lowercasePath.contains(".git/") ||
             lowercasePath.contains(".mvn/") ||
             lowercasePath.contains(".idea/") ||
             lowercasePath.contains(".vscode/") ||
+            lowercasePath.endsWith(".pem") ||
+            lowercasePath.endsWith(".key") ||
+            lowercasePath.endsWith(".p12") ||
+            lowercasePath.endsWith(".pfx") ||
+            lowercasePath.endsWith(".jks") ||
+            lowercasePath.contains("id_rsa") ||
+            lowercasePath.contains("credentials") ||
             lowercasePath.contains("gradle/wrapper/") ||
             lowercasePath.contains("vendor/") ||
             lowercasePath.contains("bower_components/")) {

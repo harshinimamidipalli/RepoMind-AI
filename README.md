@@ -46,12 +46,27 @@ flowchart LR
 3. Filter excluded directories and unsupported or oversized files.
 4. Chunk source code while preserving file path and start/end line metadata.
 5. Generate Gemini embeddings for every chunk.
-6. Delete the existing repository collection and index new chunks into ChromaDB.
-7. Set repository indexing status to `READY`, `FAILED`, or `INDEXING`.
-8. Retrieve repository-specific chunks for chat questions.
-9. Generate the answer with retrieved code context and explicit file/line references.
+6. Assign a monotonically increasing database-backed analysis generation. Tag a versioned replacement collection with that generation, populate and verify it, then activate it under a repository row lock only if it is still the latest generation.
+7. Remove the previous collection only after activation succeeds.
+8. Set repository indexing status to `READY`, `FAILED`, `INDEXING`, or `REINDEX_REQUIRED`.
+9. Retrieve repository-specific chunks for chat questions.
+10. Generate the answer with retrieved code context and explicit file/line references.
 
-Chat sessions cannot be created until indexing reaches `READY`.
+Gemini generation uses `gemini-4-neon` by default. Embeddings use
+`gemini-embedding-2` with 768 output dimensions. Generation and embedding
+models may be overridden with `GEMINI_GENERATION_MODEL`,
+`GEMINI_EMBEDDING_MODEL`, and `GEMINI_EMBEDDING_DIMENSIONS`.
+
+Code chunks are formatted as `title: {file path} | text: {code chunk}`.
+Queries use `task: code retrieval | query: {user question}`. The active
+collection name and its embedding model/dimension are persisted per repository.
+Generation updates and index activation use PostgreSQL row-level pessimistic
+locking, so stale analysis runs cannot replace a newer active index.
+If the active index is missing or incompatible, chat returns `REINDEX_REQUIRED`
+and asks the user to analyze the repository again. Failed replacement indexing
+retains the previous active collection and its metadata.
+
+Chat sessions cannot be created until a compatible active index is available.
 
 ## Local Setup
 
@@ -78,6 +93,9 @@ Optional integrations:
 ```text
 GEMINI_API_KEY=<Google Gemini API key>
 GITHUB_TOKEN=<GitHub PAT for private or higher-rate-limit access>
+GEMINI_GENERATION_MODEL=gemini-4-neon
+GEMINI_EMBEDDING_MODEL=gemini-embedding-2
+GEMINI_EMBEDDING_DIMENSIONS=768
 ```
 
 Generate a JWT secret locally:
@@ -161,7 +179,7 @@ The repository includes tests for GitHub URL parsing and source-code chunk metad
 - Passwords are stored with BCrypt.
 - API responses do not return passwords or complete credential values.
 - JWT credentials must be supplied through `JWT_SECRET`; no committed application fallback secret is used.
-- GitHub and Gemini credentials must be supplied through environment variables or the settings endpoint.
+- GitHub and Gemini credentials must be supplied through environment variables. Browser credential overrides are disabled.
 - Report, chat, and question endpoints enforce user ownership.
 - GitHub and repository file inputs are size/directory/extension filtered.
 - Stack traces and credential values are not returned to API clients.
@@ -172,4 +190,4 @@ The repository includes tests for GitHub URL parsing and source-code chunk metad
 - ChromaDB is configured as the required persistent vector store and is not a prototype-only fallback.
 - Re-analysis executes repository fetching and Gemini analysis synchronously.
 - External API availability, quotas, and rate limits remain service-provider conditions.
-- The settings endpoint updates runtime server configuration and should be backed by a secrets manager or an encrypted database store in a production multi-instance deployment.
+- Live Gemini and GitHub network calls require valid credentials and are not automatically exercised by unit tests.

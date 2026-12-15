@@ -15,24 +15,41 @@ import java.util.*;
 public class GeminiService {
 
     private final RestTemplate restTemplate;
-    
-    @Value("${app.gemini.api-key:}")
-    private String apiKey;
+    private final String apiKey;
+    private final String apiUrl;
+    private final String generationModel;
+    private final String embeddingModel;
+    private final int embeddingDimensions;
 
-    @Value("${app.gemini.api-url:https://generativelanguage.googleapis.com/v1beta/models}")
-    private String apiUrl;
-
-    public GeminiService() {
-        this.restTemplate = new RestTemplate();
+    public GeminiService(
+            @Value("${app.gemini.api-key:}") String apiKey,
+            @Value("${app.gemini.api-url:https://generativelanguage.googleapis.com/v1beta/models}") String apiUrl,
+            @Value("${app.gemini.generation-model:gemini-4-neon}") String generationModel,
+            @Value("${app.gemini.embedding-model:gemini-embedding-2}") String embeddingModel,
+            @Value("${app.gemini.embedding-dimensions:768}") int embeddingDimensions) {
+        this(new RestTemplate(), apiKey, apiUrl, generationModel, embeddingModel, embeddingDimensions);
     }
 
-    // Dynamic setter to allow configuring key via frontend/settings
-    public void setApiKey(String apiKey) {
+    GeminiService(RestTemplate restTemplate, String apiKey, String apiUrl,
+                  String generationModel, String embeddingModel, int embeddingDimensions) {
+        this.restTemplate = restTemplate;
         this.apiKey = apiKey;
+        this.apiUrl = apiUrl;
+        this.generationModel = generationModel;
+        this.embeddingModel = embeddingModel;
+        this.embeddingDimensions = embeddingDimensions;
     }
 
     public boolean isApiKeyConfigured() {
         return StringUtils.hasText(apiKey);
+    }
+
+    public String getEmbeddingModel() {
+        return embeddingModel;
+    }
+
+    public int getEmbeddingDimensions() {
+        return embeddingDimensions;
     }
 
     public String generateContent(String prompt, String model, boolean requestJson) {
@@ -40,8 +57,7 @@ public class GeminiService {
             throw new IllegalStateException("Google Gemini API Key is not configured. Please set GEMINI_API_KEY or configure it in settings.");
         }
 
-        // Default model to gemini-2.5-flash or gemini-1.5-flash if empty
-        String selectedModel = StringUtils.hasText(model) ? model : "gemini-2.5-flash";
+        String selectedModel = StringUtils.hasText(model) ? model : generationModel;
         String url = String.format("%s/%s:generateContent", apiUrl, selectedModel);
 
         HttpHeaders headers = new HttpHeaders();
@@ -75,38 +91,29 @@ public class GeminiService {
             ResponseEntity<Map> response = restTemplate.postForEntity(url, entity, Map.class);
             return extractTextFromResponse(response.getBody());
         } catch (Exception e) {
-            // If 2.5-flash fails, retry with 1.5-flash as a fallback
-            if ("gemini-2.5-flash".equals(selectedModel)) {
-                try {
-                    String fallbackUrl = String.format("%s/%s:generateContent", apiUrl, "gemini-1.5-flash");
-                    ResponseEntity<Map> response = restTemplate.postForEntity(fallbackUrl, entity, Map.class);
-                    return extractTextFromResponse(response.getBody());
-                } catch (Exception ex) {
-                    throw new RuntimeException("Gemini API call failed", ex);
-                }
-            }
             throw new RuntimeException("Gemini API call failed", e);
         }
     }
 
-    public List<Double> generateEmbedding(String text) {
+    public List<Double> generateDocumentEmbedding(String filePath, String text) {
+        return requestEmbedding("title: " + filePath + " | text: " + text);
+    }
+
+    public List<Double> generateQueryEmbedding(String text) {
+        return requestEmbedding("task: code retrieval | query: " + text);
+    }
+
+    private List<Double> requestEmbedding(String text) {
         if (!isApiKeyConfigured()) {
             throw new IllegalStateException("Google Gemini API Key is not configured. Embedding cannot be generated.");
         }
 
-        String url = String.format("%s/text-embedding-004:embedContent", apiUrl);
+        String url = String.format("%s/%s:embedContent", apiUrl, embeddingModel);
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("x-goog-api-key", apiKey);
 
-        // Build payload:
-        // {
-        //   "model": "models/text-embedding-004",
-        //   "content": {
-        //     "parts": [{ "text": "..." }]
-        //   }
-        // }
         Map<String, Object> part = new HashMap<>();
         part.put("text", text);
 
@@ -114,21 +121,31 @@ public class GeminiService {
         contentObj.put("parts", Collections.singletonList(part));
 
         Map<String, Object> payload = new HashMap<>();
-        payload.put("model", "models/text-embedding-004");
+        payload.put("model", "models/" + embeddingModel);
         payload.put("content", contentObj);
+        payload.put("output_dimensionality", embeddingDimensions);
 
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(payload, headers);
 
         try {
             ResponseEntity<Map> response = restTemplate.postForEntity(url, entity, Map.class);
             Map<String, Object> body = response.getBody();
-            if (body != null && body.containsKey("embedding")) {
+            if (body != null) {
                 Map<String, Object> embedding = (Map<String, Object>) body.get("embedding");
-                if (embedding.containsKey("values")) {
+                if (embedding == null && body.containsKey("embeddings")) {
+                    List<Map<String, Object>> embeddings = (List<Map<String, Object>>) body.get("embeddings");
+                    if (!embeddings.isEmpty()) {
+                        embedding = embeddings.get(0);
+                    }
+                }
+                if (embedding != null && embedding.containsKey("values")) {
                     List<Number> values = (List<Number>) embedding.get("values");
                     List<Double> doubleValues = new ArrayList<>();
                     for (Number n : values) {
                         doubleValues.add(n.doubleValue());
+                    }
+                    if (doubleValues.size() != embeddingDimensions) {
+                        throw new RuntimeException("Unexpected embedding dimension");
                     }
                     return doubleValues;
                 }

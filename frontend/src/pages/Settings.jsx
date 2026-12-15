@@ -1,19 +1,16 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { 
-  Settings, Key, Github, Sparkles, CheckCircle2, 
-  XCircle, AlertCircle, Save, HelpCircle
+  Key, Github, Sparkles, CheckCircle2,
+  XCircle, AlertCircle, Info
 } from 'lucide-react';
 
 const SettingsPage = () => {
-  const [geminiKey, setGeminiKey] = useState('');
-  const [githubToken, setGithubToken] = useState('');
   const [status, setStatus] = useState({
     geminiConfigured: false,
     githubConfigured: false
   });
   const [loading, setLoading] = useState(true);
-  const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState({ type: '', text: '' });
 
   useEffect(() => {
@@ -29,40 +26,6 @@ const SettingsPage = () => {
       console.error('Failed to retrieve settings status', e);
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setSubmitting(true);
-    setMessage({ type: '', text: '' });
-
-    try {
-      const payload = {};
-      if (geminiKey.trim()) payload.geminiApiKey = geminiKey.trim();
-      if (githubToken.trim()) payload.githubToken = githubToken.trim();
-
-      if (Object.keys(payload).length === 0) {
-        setMessage({ type: 'error', text: 'Please fill in at least one field to update.' });
-        setSubmitting(false);
-        return;
-      }
-
-      const res = await axios.post('/api/settings', payload);
-      setMessage({ type: 'success', text: res.data.message || 'Credentials updated successfully!' });
-      
-      setGeminiKey('');
-      setGithubToken('');
-      
-      // Refresh status indicators
-      fetchSettingsStatus();
-    } catch (error) {
-      setMessage({ 
-        type: 'error', 
-        text: error.response?.data?.message || 'Failed to update credentials.' 
-      });
-    } finally {
-      setSubmitting(false);
     }
   };
 
@@ -131,9 +94,9 @@ const SettingsPage = () => {
           <div className="p-5 rounded-2xl bg-dark-900/40 border border-dark-850 space-y-2 text-xs text-dark-400 leading-relaxed">
             <h4 className="font-bold text-white flex items-center space-x-1.5">
               <Key className="w-3.5 h-3.5 text-brand-400" />
-              <span>Session Overrides</span>
+              <span>Environment Configuration</span>
             </h4>
-            <p>API keys provided here override default environment variables (`GEMINI_API_KEY`, `GITHUB_TOKEN`) for the active server instance. Setting keys helps if local config file was not modified.</p>
+            <p>Credentials are read only from server environment variables (`GEMINI_API_KEY`, `GITHUB_TOKEN`). Restart the backend or rebuild Docker Compose after changing them.</p>
           </div>
         </div>
 
@@ -150,59 +113,20 @@ const SettingsPage = () => {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-6">
-            {/* Gemini Key */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-dark-300">Google Gemini API Key</label>
-              <div className="relative">
-                <Sparkles className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-dark-500" />
-                <input
-                  type="password"
-                  value={geminiKey}
-                  onChange={(e) => setGeminiKey(e.target.value)}
-                  placeholder={status.geminiConfigured ? "••••••••••••••••••••••••••••••••" : "AIzaSy..."}
-                  className="w-full pl-11 pr-4 py-3 bg-dark-900 border border-dark-800 rounded-xl text-white placeholder-dark-500 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors text-sm"
-                  disabled={submitting}
-                />
-              </div>
-              <p className="text-[11px] text-dark-500">Obtain an API key from Google AI Studio. Used for code reviews and architecture intelligence.</p>
+          <div className="space-y-5">
+            <div>
+              <h3 className="text-white font-bold text-sm">Environment-managed credentials</h3>
+              <p className="text-dark-400 text-xs mt-2 leading-relaxed">
+                Credentials are configured only in the backend environment. There is no browser or in-memory credential override.
+              </p>
             </div>
-
-            {/* GitHub Token */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-dark-300">GitHub Personal Access Token (PAT)</label>
-              <div className="relative">
-                <Github className="absolute left-3.5 top-1/2 -translate-y-1/2 w-5 h-5 text-dark-500" />
-                <input
-                  type="password"
-                  value={githubToken}
-                  onChange={(e) => setGithubToken(e.target.value)}
-                  placeholder={status.githubConfigured ? "••••••••••••••••••••••••••••••••" : "github_pat_..."}
-                  className="w-full pl-11 pr-4 py-3 bg-dark-900 border border-dark-800 rounded-xl text-white placeholder-dark-500 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors text-sm"
-                  disabled={submitting}
-                />
-              </div>
-              <p className="text-[11px] text-dark-500">A Personal Access Token allows higher rate limits when walking codebase directory trees.</p>
+            <div className="space-y-2 text-xs">
+              <code className="block rounded-lg bg-dark-900 border border-dark-800 px-3 py-2 text-brand-300">GEMINI_API_KEY</code>
+              <code className="block rounded-lg bg-dark-900 border border-dark-800 px-3 py-2 text-brand-300">GITHUB_TOKEN</code>
+              <code className="block rounded-lg bg-dark-900 border border-dark-800 px-3 py-2 text-brand-300">GEMINI_GENERATION_MODEL</code>
+              <code className="block rounded-lg bg-dark-900 border border-dark-800 px-3 py-2 text-brand-300">GEMINI_EMBEDDING_MODEL</code>
             </div>
-
-            {/* Actions */}
-            <div className="pt-2">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="px-5 py-3 bg-brand-600 hover:bg-brand-500 text-white font-bold rounded-xl shadow-lg shadow-brand-500/20 flex items-center justify-center space-x-2 text-sm disabled:opacity-50 transition-all glow-btn"
-              >
-                {submitting ? (
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    <span>Apply Credentials</span>
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
+          </div>
         </div>
       </div>
     </div>

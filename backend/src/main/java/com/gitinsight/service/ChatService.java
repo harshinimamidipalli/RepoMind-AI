@@ -3,10 +3,8 @@ package com.gitinsight.service;
 import com.gitinsight.model.*;
 import com.gitinsight.repository.*;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Optional;
 
 @Service
 public class ChatService {
@@ -33,17 +31,13 @@ public class ChatService {
         this.analysisReportRepository = analysisReportRepository;
     }
 
-    @Transactional
     public ChatSession createSession(Long repositoryId, String title, User user) {
         RepositoryInfo repository = repositoryInfoRepository.findById(repositoryId)
                 .orElseThrow(() -> new IllegalArgumentException("Repository not found"));
         if (analysisReportRepository.findFirstByRepositoryIdAndUserIdOrderByCreatedAtDesc(repositoryId, user.getId()).isEmpty()) {
             throw new IllegalArgumentException("Repository has not been analyzed by this user");
         }
-        if (!"READY".equals(repository.getIndexingStatus())) {
-            throw new IllegalStateException("Repository indexing is " +
-                    repository.getIndexingStatus() + ". Chat is unavailable until indexing completes successfully.");
-        }
+        vectorStoreService.assertActiveIndexCompatible(repository);
 
         ChatSession session = ChatSession.builder()
                 .repository(repository)
@@ -65,22 +59,19 @@ public class ChatService {
         return chatMessageRepository.findAllBySessionIdOrderByCreatedAtAsc(sessionId);
     }
 
-    @Transactional
     public ChatMessage sendMessage(Long sessionId, String messageText) {
         ChatSession session = chatSessionRepository.findById(sessionId)
                 .orElseThrow(() -> new IllegalArgumentException("Chat session not found"));
 
-        // Save User Message
         ChatMessage userMessage = ChatMessage.builder()
                 .session(session)
                 .sender("USER")
                 .messageText(messageText)
                 .build();
-        chatMessageRepository.save(userMessage);
 
         // 1. RAG: Query similar chunks from Vector Store
         List<CodeChunker.CodeChunk> relevantChunks = vectorStoreService.querySimilarChunks(
-                session.getRepository().getId(),
+                session.getRepository(),
                 messageText,
                 5 // Retrieve top 5 matches
         );
@@ -113,7 +104,7 @@ public class ChatService {
         // 3. Call Gemini
         String aiResponseText;
         try {
-            aiResponseText = geminiService.generateContent(promptBuilder.toString(), "gemini-2.5-flash", false);
+            aiResponseText = geminiService.generateContent(promptBuilder.toString(), null, false);
         } catch (Exception e) {
             throw new IllegalStateException("Gemini API request failed. Please verify the configured API key.", e);
         }
@@ -125,6 +116,6 @@ public class ChatService {
                 .messageText(aiResponseText)
                 .build();
         
-        return chatMessageRepository.save(aiMessage);
+        return chatMessageRepository.saveAll(List.of(userMessage, aiMessage)).get(1);
     }
 }

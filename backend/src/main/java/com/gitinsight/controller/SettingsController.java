@@ -1,10 +1,8 @@
 package com.gitinsight.controller;
 
-import com.gitinsight.dto.SettingsRequest;
 import com.gitinsight.service.GeminiService;
 import com.gitinsight.service.GitHubService;
 import org.springframework.http.ResponseEntity;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
@@ -27,24 +25,5 @@ public class SettingsController {
                 "geminiConfigured", geminiService.isApiKeyConfigured(),
                 "githubConfigured", githubService.isTokenConfigured()
         ));
-    }
-
-    @PostMapping
-    public ResponseEntity<?> updateSettings(@RequestBody SettingsRequest request) {
-        if (request.getGeminiApiKey() != null) {
-            String trimmedKey = request.getGeminiApiKey().trim();
-            if (StringUtils.hasText(trimmedKey)) {
-                geminiService.setApiKey(trimmedKey);
-            }
-        }
-        
-        if (request.getGithubToken() != null) {
-            String trimmedToken = request.getGithubToken().trim();
-            if (StringUtils.hasText(trimmedToken)) {
-                githubService.setGithubToken(trimmedToken);
-            }
-        }
-
-        return ResponseEntity.ok(Map.of("message", "Credentials updated successfully"));
     }
 }

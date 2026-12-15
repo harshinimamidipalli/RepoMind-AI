@@ -8,6 +8,7 @@ import com.gitinsight.model.User;
 import com.gitinsight.repository.ChatSessionRepository;
 import com.gitinsight.repository.UserRepository;
 import com.gitinsight.service.ChatService;
+import com.gitinsight.service.ReindexRequiredException;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -46,9 +47,12 @@ public class ChatController {
         try {
             ChatSession session = chatService.createSession(request.getRepositoryId(), request.getTitle(), user);
             return ResponseEntity.ok(session);
+        } catch (ReindexRequiredException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("code", "REINDEX_REQUIRED", "message", e.getMessage()));
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("message", e.getMessage()));
+                    .body(Map.of("message", "Chat session could not be created"));
         }
     }
 
@@ -89,6 +93,9 @@ public class ChatController {
                     try {
                         ChatMessage responseMessage = chatService.sendMessage(sessionId, request.getMessageText());
                         return ResponseEntity.ok(responseMessage);
+                    } catch (ReindexRequiredException e) {
+                        return ResponseEntity.status(HttpStatus.CONFLICT)
+                                .body(Map.of("code", "REINDEX_REQUIRED", "message", e.getMessage()));
                     } catch (Exception e) {
                         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                                 .body(Map.of("message", "The repository chat response could not be generated"));
