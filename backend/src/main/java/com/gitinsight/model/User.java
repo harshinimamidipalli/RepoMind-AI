@@ -3,6 +3,7 @@ package com.gitinsight.model;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
 @Table(name = "users")
@@ -22,6 +23,7 @@ public class User {
     private String email;
 
     @Column(nullable = false, length = 100)
+    @JsonIgnore
     private String password;
 
     @Enumerated(EnumType.STRING)

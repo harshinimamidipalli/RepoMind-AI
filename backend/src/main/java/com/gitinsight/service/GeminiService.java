@@ -42,10 +42,11 @@ public class GeminiService {
 
         // Default model to gemini-2.5-flash or gemini-1.5-flash if empty
         String selectedModel = StringUtils.hasText(model) ? model : "gemini-2.5-flash";
-        String url = String.format("%s/%s:generateContent?key=%s", apiUrl, selectedModel, apiKey);
+        String url = String.format("%s/%s:generateContent", apiUrl, selectedModel);
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("x-goog-api-key", apiKey);
 
         // Build Payload:
         // {
@@ -77,14 +78,14 @@ public class GeminiService {
             // If 2.5-flash fails, retry with 1.5-flash as a fallback
             if ("gemini-2.5-flash".equals(selectedModel)) {
                 try {
-                    String fallbackUrl = String.format("%s/%s:generateContent?key=%s", apiUrl, "gemini-1.5-flash", apiKey);
+                    String fallbackUrl = String.format("%s/%s:generateContent", apiUrl, "gemini-1.5-flash");
                     ResponseEntity<Map> response = restTemplate.postForEntity(fallbackUrl, entity, Map.class);
                     return extractTextFromResponse(response.getBody());
                 } catch (Exception ex) {
-                    throw new RuntimeException("Gemini API call failed: " + ex.getMessage(), ex);
+                    throw new RuntimeException("Gemini API call failed", ex);
                 }
             }
-            throw new RuntimeException("Gemini API call failed: " + e.getMessage(), e);
+            throw new RuntimeException("Gemini API call failed", e);
         }
     }
 
@@ -93,10 +94,11 @@ public class GeminiService {
             throw new IllegalStateException("Google Gemini API Key is not configured. Embedding cannot be generated.");
         }
 
-        String url = String.format("%s/text-embedding-004:embedContent?key=%s", apiUrl, apiKey);
+        String url = String.format("%s/text-embedding-004:embedContent", apiUrl);
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("x-goog-api-key", apiKey);
 
         // Build payload:
         // {
@@ -133,7 +135,7 @@ public class GeminiService {
             }
             throw new RuntimeException("Failed to parse embedding values from response.");
         } catch (Exception e) {
-            throw new RuntimeException("Gemini Embedding API call failed: " + e.getMessage(), e);
+            throw new RuntimeException("Gemini Embedding API call failed", e);
         }
     }
 

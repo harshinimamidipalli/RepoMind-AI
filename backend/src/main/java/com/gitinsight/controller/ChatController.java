@@ -91,7 +91,7 @@ public class ChatController {
                         return ResponseEntity.ok(responseMessage);
                     } catch (Exception e) {
                         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                                .body(Map.of("message", "Error calling Gemini service: " + e.getMessage()));
+                                .body(Map.of("message", "The repository chat response could not be generated"));
                     }
                 })
                 .orElse(ResponseEntity.notFound().build());

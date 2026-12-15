@@ -46,7 +46,7 @@ public class AnalysisController {
             return ResponseEntity.ok(report);
         } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("message", e.getMessage()));
+                    .body(Map.of("message", "Repository analysis could not be completed"));
         }
     }
 

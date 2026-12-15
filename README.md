@@ -1,123 +1,175 @@
 # RepoMind AI
 
-**RepoMind AI** is an AI-powered repository intelligence platform that helps developers understand, analyze, and improve GitHub repositories through automated architecture insights, code reviews, and repository-aware conversational assistance.
+RepoMind AI is a full-stack repository intelligence application for analyzing GitHub codebases, generating repository-specific reports, asking grounded code questions, and revisiting interview preparation material.
 
-The platform combines **Retrieval-Augmented Generation (RAG)**, **vector search**, and **Generative AI** to transform complex codebases into actionable insights, enabling faster project onboarding and code comprehension.
+## Features
 
----
+- User registration and login with BCrypt passwords and JWT authentication
+- Public GitHub repository analysis and private-repository access with a PAT
+- Repository metadata, language, file-tree, source filtering, and file-size limits
+- Gemini-generated project summaries, code reviews, architecture data, recommendations, and interview questions
+- Persistent PostgreSQL report, chat, repository, and user data
+- Persistent ChromaDB code embeddings with repository-specific collections
+- Repository-grounded RAG chat with file and line references
+- Analysis history, report deletion, re-analysis, chat sessions, and interview question review
+- Responsive React/Tailwind interface with protected routes and loading/error/empty states
 
-## Key Features
+## Architecture
 
-### Repository Analysis
+```mermaid
+flowchart LR
+    Browser[React + Vite] -->|REST / JWT| Nginx[Nginx]
+    Nginx -->|/api| Backend[Spring Boot]
+    Backend --> Postgres[(PostgreSQL)]
+    Backend -->|HTTP| Chroma[(ChromaDB)]
+    Backend -->|REST| Gemini[Google Gemini]
+    Backend -->|REST| GitHub[GitHub API]
+```
 
-* Analyze public GitHub repositories.
-* Extract repository metadata and project structure.
-* Generate high-level project summaries.
+## Technology Stack
 
-### Architecture Insights
+| Area | Technology |
+|---|---|
+| Frontend | React 18, Vite, Tailwind CSS, React Router, Axios |
+| Backend | Java 17, Spring Boot 3, Spring Security, Spring Data JPA |
+| Authentication | JWT and BCrypt |
+| Database | PostgreSQL |
+| Vector search | ChromaDB |
+| AI | Google Gemini generation and embeddings |
+| External source | GitHub REST API |
+| Deployment | Docker and Docker Compose |
 
-* Identify application layers and system structure.
-* Generate architecture explanations for unfamiliar codebases.
-* Highlight major components and their responsibilities.
+## RAG Pipeline
 
-### AI-Powered Code Review
+1. Parse and validate the GitHub URL.
+2. Retrieve repository metadata and the recursive file tree.
+3. Filter excluded directories and unsupported or oversized files.
+4. Chunk source code while preserving file path and start/end line metadata.
+5. Generate Gemini embeddings for every chunk.
+6. Delete the existing repository collection and index new chunks into ChromaDB.
+7. Set repository indexing status to `READY`, `FAILED`, or `INDEXING`.
+8. Retrieve repository-specific chunks for chat questions.
+9. Generate the answer with retrieved code context and explicit file/line references.
 
-* Review source code for maintainability and readability.
-* Generate improvement recommendations.
-* Identify potential architectural and design concerns.
+Chat sessions cannot be created until indexing reaches `READY`.
 
-### Repository Knowledge Assistant
+## Local Setup
 
-* Chat with repositories using a repository-aware AI assistant.
-* Retrieve relevant code snippets using semantic search.
-* Generate grounded responses using Retrieval-Augmented Generation (RAG).
+### Prerequisites
 
-### Interview Question Generator
+- Java 17+
+- Maven (or the included Maven wrapper)
+- Node.js 18+
+- PostgreSQL 15+ (unless using Docker)
+- ChromaDB (unless using Docker)
 
-* Create repository-specific interview questions.
-* Generate beginner, intermediate, and advanced questions.
-* Provide technical explanations based on repository context.
+### Environment
 
-### Analysis History
+Copy `.env.example` to `.env`. Never commit real credentials.
 
-* Store and manage repository analyses.
-* Revisit previous reports and insights.
+Required for Docker:
 
----
+```text
+JWT_SECRET=<base64-encoded secret of at least 32 bytes>
+```
 
-## Tech Stack
+Optional integrations:
 
-### Frontend
+```text
+GEMINI_API_KEY=<Google Gemini API key>
+GITHUB_TOKEN=<GitHub PAT for private or higher-rate-limit access>
+```
 
-* React.js
-* Tailwind CSS
-* Axios
+Generate a JWT secret locally:
 
-### Backend
+```bash
+openssl rand -base64 48
+```
 
-* Java
-* Spring Boot
-* Spring Security
-* JWT Authentication
+### Run Locally
 
-### Database
+Start PostgreSQL and ChromaDB with Docker or run them locally, then:
 
-* PostgreSQL
+```bash
+cd backend
+./mvnw spring-boot:run
+```
 
-### AI & Retrieval
+In another terminal:
 
-* Gemini API
-* ChromaDB
-* Retrieval-Augmented Generation (RAG)
+```bash
+cd frontend
+npm ci
+npm run dev
+```
 
-### DevOps
+The frontend runs on `http://localhost:5173` and proxies `/api` to port `8080`.
 
-* Docker
-* Docker Compose
+### Run with Docker Compose
 
-### External Integrations
+```bash
+cp .env.example .env
+# Edit .env and set secure values
+docker compose up --build
+```
 
-* GitHub REST API
+Frontend: `http://localhost:5173`
+Backend: `http://localhost:8080`
 
----
+Docker validation in the current development host requires a Docker CLI.
 
-## How It Works
+## API Overview
 
-1. User submits a GitHub repository URL.
-2. The platform fetches repository metadata and source files using the GitHub API.
-3. Repository files are chunked and converted into vector embeddings.
-4. Embeddings are stored in ChromaDB for semantic retrieval.
-5. Relevant code chunks are retrieved when users request repository insights or ask questions.
-6. Gemini AI generates contextual responses using retrieved repository information.
-7. Results are presented through an interactive dashboard.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/auth/register` | Register a user |
+| POST | `/api/auth/login` | Authenticate and receive JWT |
+| POST | `/api/analysis` | Analyze a repository |
+| GET | `/api/analysis/history` | List the current user's reports |
+| GET | `/api/analysis/{id}` | Open an owned report |
+| DELETE | `/api/analysis/{id}` | Delete an owned report |
+| POST | `/api/chat/sessions` | Create a repository chat |
+| GET | `/api/chat/sessions` | List owned chat sessions |
+| GET | `/api/chat/sessions/{id}/messages` | Read owned conversation messages |
+| POST | `/api/chat/sessions/{id}/messages` | Send an owned RAG chat message |
+| GET | `/api/questions/repository/{repositoryId}` | Read owned repository interview questions |
+| GET | `/api/settings` | Read credential configuration status |
+| POST | `/api/settings` | Update runtime credential configuration |
 
----
+All endpoints except `/api/auth/**` require a valid bearer JWT.
 
-## Core Functionalities
+## Testing
 
-* Repository Analysis
-* Architecture Discovery
-* AI Code Review
-* Repository Chat Assistant
-* Interview Question Generation
-* Analysis History Management
-* JWT-Based Authentication
+Backend unit tests:
 
----
+```bash
+cd backend
+./mvnw test
+```
 
-## Future Enhancements
+Frontend production build:
 
-* Multi-repository comparison
-* Repository dependency visualization
-* Advanced security analysis
-* Team collaboration features
-* CI/CD pipeline integration
-* Support for additional LLM providers
+```bash
+cd frontend
+npm run build
+```
 
----
+The repository includes tests for GitHub URL parsing and source-code chunk metadata.
 
-## Author
+## Security Notes
 
-**Harshini Mamidipalli**
+- Passwords are stored with BCrypt.
+- API responses do not return passwords or complete credential values.
+- JWT credentials must be supplied through `JWT_SECRET`; no committed application fallback secret is used.
+- GitHub and Gemini credentials must be supplied through environment variables or the settings endpoint.
+- Report, chat, and question endpoints enforce user ownership.
+- GitHub and repository file inputs are size/directory/extension filtered.
+- Stack traces and credential values are not returned to API clients.
 
-Computer Science Engineering Student
+## Known Limitations
+
+- Gemini and GitHub network integrations require valid external credentials.
+- ChromaDB is configured as the required persistent vector store and is not a prototype-only fallback.
+- Re-analysis executes repository fetching and Gemini analysis synchronously.
+- External API availability, quotas, and rate limits remain service-provider conditions.
+- The settings endpoint updates runtime server configuration and should be backed by a secrets manager or an encrypted database store in a production multi-instance deployment.

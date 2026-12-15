@@ -3,6 +3,7 @@ package com.gitinsight.model;
 import jakarta.persistence.*;
 import lombok.*;
 import java.time.LocalDateTime;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 @Entity
 @Table(name = "repositories")
@@ -38,6 +39,14 @@ public class RepositoryInfo {
 
     @Column(name = "last_updated")
     private LocalDateTime lastUpdated;
+
+    @Column(name = "indexing_status", nullable = false, length = 20)
+    @Builder.Default
+    private String indexingStatus = "PENDING";
+
+    @Column(name = "indexing_error", columnDefinition = "TEXT")
+    @JsonIgnore
+    private String indexingError;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;

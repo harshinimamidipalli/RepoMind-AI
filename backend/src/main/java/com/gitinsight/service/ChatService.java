@@ -16,24 +16,34 @@ public class ChatService {
     private final RepositoryInfoRepository repositoryInfoRepository;
     private final VectorStoreService vectorStoreService;
     private final GeminiService geminiService;
+    private final AnalysisReportRepository analysisReportRepository;
 
     public ChatService(
             ChatSessionRepository chatSessionRepository,
             ChatMessageRepository chatMessageRepository,
             RepositoryInfoRepository repositoryInfoRepository,
             VectorStoreService vectorStoreService,
-            GeminiService geminiService) {
+            GeminiService geminiService,
+            AnalysisReportRepository analysisReportRepository) {
         this.chatSessionRepository = chatSessionRepository;
         this.chatMessageRepository = chatMessageRepository;
         this.repositoryInfoRepository = repositoryInfoRepository;
         this.vectorStoreService = vectorStoreService;
         this.geminiService = geminiService;
+        this.analysisReportRepository = analysisReportRepository;
     }
 
     @Transactional
     public ChatSession createSession(Long repositoryId, String title, User user) {
         RepositoryInfo repository = repositoryInfoRepository.findById(repositoryId)
                 .orElseThrow(() -> new IllegalArgumentException("Repository not found"));
+        if (analysisReportRepository.findFirstByRepositoryIdAndUserIdOrderByCreatedAtDesc(repositoryId, user.getId()).isEmpty()) {
+            throw new IllegalArgumentException("Repository has not been analyzed by this user");
+        }
+        if (!"READY".equals(repository.getIndexingStatus())) {
+            throw new IllegalStateException("Repository indexing is " +
+                    repository.getIndexingStatus() + ". Chat is unavailable until indexing completes successfully.");
+        }
 
         ChatSession session = ChatSession.builder()
                 .repository(repository)
@@ -105,7 +115,7 @@ public class ChatService {
         try {
             aiResponseText = geminiService.generateContent(promptBuilder.toString(), "gemini-2.5-flash", false);
         } catch (Exception e) {
-            aiResponseText = "I encountered an error generating an answer. Please verify your Gemini API key: " + e.getMessage();
+            throw new IllegalStateException("Gemini API request failed. Please verify the configured API key.", e);
         }
 
         // Save AI Message

@@ -28,7 +28,11 @@ public class GitHubService {
     }
 
     public void setGithubToken(String githubToken) {
-        this.githubToken = githubToken;
+        this.githubToken = StringUtils.hasText(githubToken) ? githubToken.trim() : null;
+    }
+
+    public boolean isTokenConfigured() {
+        return StringUtils.hasText(githubToken);
     }
 
     public static class RepoDetails {
@@ -64,7 +68,7 @@ public class GitHubService {
             cleanedUrl = cleanedUrl.substring(0, cleanedUrl.length() - 1);
         }
 
-        Pattern pattern = Pattern.compile("github\\.com/([^/]+)/([^/]+)");
+        Pattern pattern = Pattern.compile("^https?://github\\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/.*)?/?$");
         Matcher matcher = pattern.matcher(cleanedUrl);
         if (matcher.find()) {
             return new String[]{matcher.group(1), matcher.group(2)};

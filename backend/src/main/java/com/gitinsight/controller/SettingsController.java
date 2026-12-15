@@ -25,7 +25,7 @@ public class SettingsController {
     public ResponseEntity<?> getSettingsStatus() {
         return ResponseEntity.ok(Map.of(
                 "geminiConfigured", geminiService.isApiKeyConfigured(),
-                "githubConfigured", true // We consider it configured if we have default or settings, but let's check if the service has it
+                "githubConfigured", githubService.isTokenConfigured()
         ));
     }
 

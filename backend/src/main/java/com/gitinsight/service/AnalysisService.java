@@ -11,7 +11,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
 
 @Service
 public class AnalysisService {
@@ -64,6 +63,8 @@ public class AnalysisService {
         repoInfo.setPrimaryLanguage(meta.primaryLanguage);
         repoInfo.setTopics(meta.topics);
         repoInfo.setLastUpdated(meta.lastUpdated);
+        repoInfo.setIndexingStatus("PENDING");
+        repoInfo.setIndexingError(null);
         repoInfo = repositoryInfoRepository.save(repoInfo);
 
         // 3. Fetch File Tree and Filter Files
@@ -104,18 +105,23 @@ public class AnalysisService {
             }
         }
 
-        // 5. Index chunks into Vector Store (Asynchronously to save API blocking time)
+        // 5. Index chunks into the persistent vector store before the report is usable
         final RepositoryInfo finalRepoInfo = repoInfo;
         final List<CodeChunker.CodeChunk> finalChunks = allChunks;
-        CompletableFuture.runAsync(() -> {
-            try {
-                // Clear old index
-                vectorStoreService.deleteRepositoryIndex(finalRepoInfo.getId());
-                vectorStoreService.storeChunks(finalRepoInfo.getId(), finalChunks);
-            } catch (Exception e) {
-                // Log vector storage error
-            }
-        });
+        finalRepoInfo.setIndexingStatus("INDEXING");
+        repositoryInfoRepository.save(finalRepoInfo);
+        try {
+            vectorStoreService.deleteRepositoryIndex(finalRepoInfo.getId());
+            vectorStoreService.storeChunks(finalRepoInfo.getId(), finalChunks);
+            finalRepoInfo.setIndexingStatus("READY");
+            finalRepoInfo.setIndexingError(null);
+            repositoryInfoRepository.save(finalRepoInfo);
+        } catch (Exception e) {
+            finalRepoInfo.setIndexingStatus("FAILED");
+            finalRepoInfo.setIndexingError(e.getMessage());
+            repositoryInfoRepository.save(finalRepoInfo);
+            throw new IllegalStateException("Repository indexing failed: " + e.getMessage(), e);
+        }
 
         // 6. Build the prompt context
         StringBuilder contextBuilder = new StringBuilder();
@@ -275,25 +281,7 @@ public class AnalysisService {
                 interviewQuestionRepository.save(question);
             }
         } catch (Exception e) {
-            // Fallback: Save standard sample questions if generation fails
-            saveFallbackQuestions(repository);
-        }
-    }
-
-    private void saveFallbackQuestions(RepositoryInfo repository) {
-        interviewQuestionRepository.deleteAllByRepositoryId(repository.getId());
-        
-        String[] categories = {"BEGINNER", "INTERMEDIATE", "ADVANCED"};
-        for (String cat : categories) {
-            for (int i = 1; i <= 3; i++) {
-                InterviewQuestion q = InterviewQuestion.builder()
-                        .repository(repository)
-                        .category(cat)
-                        .questionText(String.format("What is the primary structure of this repository and how do you run it? (Fallback %s Q%d)", cat, i))
-                        .answerText("The repository uses the standard layout for its primary framework. Look at the README.md or POM/package.json file to verify configurations, build, and deploy commands.")
-                        .build();
-                interviewQuestionRepository.save(q);
-            }
+            throw new IllegalStateException("Interview question generation failed: " + e.getMessage(), e);
         }
     }
 }

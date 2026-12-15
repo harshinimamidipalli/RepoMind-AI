@@ -17,8 +17,7 @@ spring:
 
 app:
   jwt:
-    # 256-bit secret key in base64
-    secret: ${JWT_SECRET:c2VjdXJldmFsdWVkZXNpc2duZWRmb3JnaXRpbnNpZ2h0YWlwbGF0Zm9ybWFpYXV0aGVudGljYXRpb24=}
+    secret: ${JWT_SECRET}
     expiration-ms: 86400000 # 24 hours
   gemini:
     api-key: ${GEMINI_API_KEY:}
@@ -27,7 +26,7 @@ app:
     token: ${GITHUB_TOKEN:}
   chroma:
     url: ${CHROMA_URL:http://localhost:8000}
-    fallback-to-in-memory: true
+    fallback-to-in-memory: ${CHROMA_FALLBACK_IN_MEMORY:false}
 
 server:
   port: 8080

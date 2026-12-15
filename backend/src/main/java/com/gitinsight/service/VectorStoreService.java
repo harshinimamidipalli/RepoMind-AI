@@ -22,7 +22,7 @@ public class VectorStoreService {
     @Value("${app.chroma.url:http://localhost:8000}")
     private String chromaUrl;
 
-    @Value("${app.chroma.fallback-to-in-memory:true}")
+    @Value("${app.chroma.fallback-to-in-memory:false}")
     private boolean fallbackToInMemory;
 
     // In-memory database fallback cache
@@ -62,7 +62,7 @@ public class VectorStoreService {
 
     public void storeChunks(Long repositoryId, List<CodeChunker.CodeChunk> chunks) {
         if (chunks == null || chunks.isEmpty()) {
-            return;
+            throw new IllegalStateException("No source chunks were available to index");
         }
 
         // Generate embeddings in batch/loop using Gemini
@@ -75,7 +75,7 @@ public class VectorStoreService {
                 ec.setEmbedding(embedding);
                 embeddedChunks.add(ec);
             } catch (Exception e) {
-                // Skip chunk if embedding fails
+                throw new IllegalStateException("Embedding generation failed", e);
             }
         }
 
@@ -84,13 +84,16 @@ public class VectorStoreService {
                 storeInChroma(repositoryId, embeddedChunks);
                 return;
             } catch (Exception e) {
-                // If Chroma fails, fallback to in-memory if allowed
                 isChromaAvailable = false;
+                throw new IllegalStateException("ChromaDB indexing failed: " + e.getMessage(), e);
             }
         }
 
-        // Fallback to in-memory
-        inMemoryStore.put(repositoryId, embeddedChunks);
+        if (fallbackToInMemory) {
+            inMemoryStore.put(repositoryId, embeddedChunks);
+            return;
+        }
+        throw new IllegalStateException("ChromaDB is unavailable");
     }
 
     private void storeInChroma(Long repositoryId, List<EmbeddedChunk> embeddedChunks) {
@@ -158,24 +161,27 @@ public class VectorStoreService {
                 return queryFromChroma(repositoryId, queryEmbedding, limit);
             } catch (Exception e) {
                 isChromaAvailable = false;
+                throw new IllegalStateException("ChromaDB retrieval failed: " + e.getMessage(), e);
             }
         }
 
-        // Fallback search in-memory
-        List<EmbeddedChunk> repoChunks = inMemoryStore.get(repositoryId);
-        if (repoChunks == null || repoChunks.isEmpty()) {
-            return Collections.emptyList();
-        }
+        if (fallbackToInMemory) {
+            List<EmbeddedChunk> repoChunks = inMemoryStore.get(repositoryId);
+            if (repoChunks == null || repoChunks.isEmpty()) {
+                return Collections.emptyList();
+            }
 
-        return repoChunks.stream()
-                .map(chunk -> {
-                    double similarity = cosineSimilarity(queryEmbedding, chunk.getEmbedding());
-                    return new AbstractMap.SimpleEntry<>(chunk.getChunk(), similarity);
-                })
-                .sorted((a, b) -> Double.compare(b.getValue(), a.getValue())) // Sort descending
-                .limit(limit)
-                .map(Map.Entry::getKey)
-                .collect(Collectors.toList());
+            return repoChunks.stream()
+                    .map(chunk -> {
+                        double similarity = cosineSimilarity(queryEmbedding, chunk.getEmbedding());
+                        return new AbstractMap.SimpleEntry<>(chunk.getChunk(), similarity);
+                    })
+                    .sorted((a, b) -> Double.compare(b.getValue(), a.getValue()))
+                    .limit(limit)
+                    .map(Map.Entry::getKey)
+                    .collect(Collectors.toList());
+        }
+        throw new IllegalStateException("ChromaDB is unavailable");
     }
 
     private List<CodeChunker.CodeChunk> queryFromChroma(Long repositoryId, List<Double> queryEmbedding, int limit) {
