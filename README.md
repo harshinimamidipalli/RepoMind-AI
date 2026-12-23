@@ -158,21 +158,26 @@ All endpoints except `/api/auth/**` require a valid bearer JWT.
 
 ## Testing
 
-Backend unit tests:
+Run the backend unit tests:
 
 ```bash
 cd backend
 ./mvnw test
 ```
 
-Frontend production build:
+The backend test suite includes coverage for:
+
+- Controller authorization and settings: `AnalysisControllerAuthorizationTest`, `ChatControllerAuthorizationTest`, and `SettingsControllerTest`.
+- JWT handling: `JwtTokenProviderTest`.
+- Chat, code chunking, Gemini integration, and GitHub service behavior: `ChatServiceTest`, `CodeChunkerTest`, `GeminiServiceTest`, and `GitHubServiceTest`.
+- Repository indexing coordination and vector-store behavior: `RepositoryIndexCoordinatorTest` and `VectorStoreServiceTest`.
+
+Build the frontend for production:
 
 ```bash
 cd frontend
 npm run build
 ```
-
-The repository includes tests for GitHub URL parsing and source-code chunk metadata.
 
 ## Security Notes
 
